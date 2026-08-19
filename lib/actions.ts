@@ -1,0 +1,366 @@
+"use server";
+
+import { supabase, isSupabaseConfigured } from "./supabase/admin";
+import { revalidatePath } from "next/cache";
+
+export type ActionResult = { success?: boolean; error?: string };
+
+function fail(message: string): ActionResult {
+  return { error: message };
+}
+
+function str(fd: FormData, key: string) {
+  const v = fd.get(key);
+  return typeof v === "string" ? v.trim() : "";
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// USUÁRIOS / PRESTADORES / CLIENTES (tabela profiles [+ providers])
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function createUserAction(formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+
+  const role = str(formData, "role") || "cliente"; // cliente | prestador | admin
+  const full_name = str(formData, "full_name");
+  const email = str(formData, "email");
+  const phone = str(formData, "phone");
+  const city = str(formData, "city");
+  const state = str(formData, "state");
+  const status = str(formData, "status") || "ativo";
+  const password = str(formData, "password");
+
+  if (!full_name) return fail("Informe o nome completo.");
+  if (!email) return fail("Informe o e-mail.");
+
+  try {
+    // 1) cria o usuário de autenticação (necessário porque profiles.id referencia auth.users.id)
+    const { data: authUser, error: authError } = await supabase.auth.admin.createUser({
+      email,
+      password: password || crypto.randomUUID(),
+      email_confirm: true,
+    });
+    if (authError) throw authError;
+
+    const userId = authUser.user?.id;
+    if (!userId) throw new Error("Não foi possível criar o usuário de autenticação.");
+
+    // 2) cria (ou atualiza, se um trigger do banco já tiver criado) o perfil
+    //    Usamos upsert porque o schema tem um trigger em auth.users que insere
+    //    automaticamente uma linha em profiles ao criar o usuário de autenticação;
+    //    um insert simples aqui causaria "duplicate key value violates profiles_pkey".
+    const { error: profileError } = await supabase.from("profiles").upsert(
+      {
+        id: userId,
+        full_name,
+        email,
+        phone: phone || null,
+        city: city || null,
+        state: state || null,
+        status,
+        role,
+      },
+      { onConflict: "id" }
+    );
+    if (profileError) {
+      // desfaz o usuário de auth se o perfil falhar, pra não deixar órfão
+      await supabase.auth.admin.deleteUser(userId).catch(() => {});
+      throw profileError;
+    }
+
+    // 3) se for prestador, cria também o registro em providers
+    if (role === "prestador") {
+      const category_id = str(formData, "category_id") || null;
+      const headline = str(formData, "headline") || null;
+      const { error: providerError } = await supabase.from("providers").insert({
+        id: userId,
+        category_id,
+        headline,
+        verification_status: "pendente",
+        is_available: true,
+      });
+      if (providerError) throw providerError;
+    }
+
+    revalidatePath("/usuarios");
+    revalidatePath("/prestadores");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("createUserAction:", e);
+    return fail(e.message || "Erro ao criar cadastro.");
+  }
+}
+
+export async function updateUserAction(id: string, formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+
+  try {
+    const full_name = str(formData, "full_name");
+    const phone = str(formData, "phone");
+    const city = str(formData, "city");
+    const state = str(formData, "state");
+    const status = str(formData, "status") || "ativo";
+
+    if (!full_name) return fail("Informe o nome completo.");
+
+    const { error } = await supabase
+      .from("profiles")
+      .update({ full_name, phone: phone || null, city: city || null, state: state || null, status })
+      .eq("id", id);
+    if (error) throw error;
+
+    const role = str(formData, "role");
+    if (role === "prestador") {
+      const category_id = str(formData, "category_id");
+      const headline = str(formData, "headline");
+      const patch: Record<string, any> = {};
+      if (category_id) patch.category_id = category_id;
+      if (headline) patch.headline = headline;
+      if (Object.keys(patch).length) {
+        const { error: provErr } = await supabase.from("providers").update(patch).eq("id", id);
+        if (provErr) throw provErr;
+      }
+    }
+
+    revalidatePath("/usuarios");
+    revalidatePath("/prestadores");
+    revalidatePath(`/prestadores/${id}`);
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateUserAction:", e);
+    return fail(e.message || "Erro ao salvar as alterações.");
+  }
+}
+
+export async function deleteUserAction(id: string): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+
+  try {
+    // remove o vínculo de prestador primeiro (se existir), depois o perfil
+    await supabase.from("providers").delete().eq("id", id);
+
+    const { error } = await supabase.from("profiles").delete().eq("id", id);
+    if (error) throw error;
+
+    // por fim remove o usuário de autenticação (best-effort)
+    await supabase.auth.admin.deleteUser(id).catch((e) => {
+      console.warn("Não foi possível remover o usuário de autenticação:", e);
+    });
+
+    revalidatePath("/usuarios");
+    revalidatePath("/prestadores");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("deleteUserAction:", e);
+    return fail(
+      e.message ||
+        "Erro ao excluir. Verifique se existem solicitações, avaliações ou pagamentos vinculados a este cadastro."
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// PLANOS E COMISSÕES (tabela plans)
+// ─────────────────────────────────────────────────────────────────────────
+
+function planPayloadFromForm(formData: FormData) {
+  const name = str(formData, "name");
+  const billing = str(formData, "billing") || "mensal";
+  const price = Number(formData.get("price") || 0);
+  const commission_pct = Number(formData.get("commission_pct") || 0);
+  const maxRaw = str(formData, "max_requests");
+  const max_requests = maxRaw ? Number(maxRaw) : null;
+  const priority_level = Number(formData.get("priority_level") || 0);
+  const is_active = formData.get("is_active") === "on";
+  return { name, billing, price, commission_pct, max_requests, priority_level, is_active };
+}
+
+export async function createPlanAction(formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  try {
+    const payload = planPayloadFromForm(formData);
+    if (!payload.name) return fail("Informe o nome do plano.");
+    if (payload.commission_pct < 0 || payload.commission_pct > 100) return fail("Comissão deve estar entre 0 e 100%.");
+
+    const { error } = await supabase.from("plans").insert(payload);
+    if (error) throw error;
+
+    revalidatePath("/planos");
+    return { success: true };
+  } catch (e: any) {
+    console.error("createPlanAction:", e);
+    return fail(e.message || "Erro ao criar plano.");
+  }
+}
+
+export async function updatePlanAction(id: string, formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const payload = planPayloadFromForm(formData);
+    if (!payload.name) return fail("Informe o nome do plano.");
+    if (payload.commission_pct < 0 || payload.commission_pct > 100) return fail("Comissão deve estar entre 0 e 100%.");
+
+    const { error } = await supabase.from("plans").update(payload).eq("id", id);
+    if (error) throw error;
+
+    revalidatePath("/planos");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updatePlanAction:", e);
+    return fail(e.message || "Erro ao salvar plano.");
+  }
+}
+
+export async function deletePlanAction(id: string): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const { error } = await supabase.from("plans").delete().eq("id", id);
+    if (error) throw error;
+    revalidatePath("/planos");
+    return { success: true };
+  } catch (e: any) {
+    console.error("deletePlanAction:", e);
+    return fail(e.message || "Erro ao excluir plano. Verifique se há prestadores vinculados a ele.");
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// DENÚNCIAS (tabela reports)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function updateReportStatusAction(
+  id: string,
+  status: "em_analise" | "resolvida" | "arquivada"
+): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const patch: Record<string, any> = { status };
+    if (status !== "em_analise") patch.resolved_at = new Date().toISOString();
+    const { error } = await supabase.from("reports").update(patch).eq("id", id);
+    if (error) throw error;
+
+    revalidatePath("/denuncias");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateReportStatusAction:", e);
+    return fail(e.message || "Erro ao atualizar a denúncia.");
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// SOLICITAÇÕES DE SERVIÇO (tabela service_requests)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function updateServiceRequestStatusAction(
+  id: string,
+  status: "concluido" | "cancelado_cliente" | "em_andamento" | "aceito",
+  cancelReason?: string
+): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+
+  try {
+    const patch: Record<string, any> = { status };
+    if (status === "concluido") {
+      patch.completed_at = new Date().toISOString();
+    }
+    if (status === "cancelado_cliente") {
+      patch.cancelled_at = new Date().toISOString();
+      patch.cancel_reason = cancelReason || "Cancelada pelo administrador";
+    }
+
+    const { error } = await supabase.from("service_requests").update(patch).eq("id", id);
+    if (error) throw error;
+
+    revalidatePath("/solicitacoes");
+    revalidatePath(`/solicitacoes/${id}`);
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateServiceRequestStatusAction:", e);
+    return fail(e.message || "Erro ao atualizar a solicitação.");
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// CATEGORIAS (tabela categories)
+// ─────────────────────────────────────────────────────────────────────────
+
+function categoryPayloadFromForm(formData: FormData) {
+  const name = str(formData, "name");
+  const description = str(formData, "description");
+  const icon = str(formData, "icon");
+  const sortRaw = str(formData, "sort_order");
+  const sort_order = sortRaw ? Number(sortRaw) : 0;
+  const is_active = formData.get("is_active") === "on";
+  return { name, description: description || null, icon: icon || null, sort_order, is_active };
+}
+
+export async function createCategoryAction(formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  try {
+    const payload = categoryPayloadFromForm(formData);
+    if (!payload.name) return fail("Informe o nome da categoria.");
+
+    const { error } = await supabase.from("categories").insert(payload);
+    if (error) {
+      if (error.code === "23505") return fail("Já existe uma categoria com esse nome.");
+      throw error;
+    }
+
+    revalidatePath("/categorias");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("createCategoryAction:", e);
+    return fail(e.message || "Erro ao criar categoria.");
+  }
+}
+
+export async function updateCategoryAction(id: string, formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const payload = categoryPayloadFromForm(formData);
+    if (!payload.name) return fail("Informe o nome da categoria.");
+
+    const { error } = await supabase.from("categories").update(payload).eq("id", id);
+    if (error) {
+      if (error.code === "23505") return fail("Já existe uma categoria com esse nome.");
+      throw error;
+    }
+
+    revalidatePath("/categorias");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateCategoryAction:", e);
+    return fail(e.message || "Erro ao salvar categoria.");
+  }
+}
+
+export async function deleteCategoryAction(id: string): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const { error } = await supabase.from("categories").delete().eq("id", id);
+    if (error) throw error;
+
+    revalidatePath("/categorias");
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("deleteCategoryAction:", e);
+    return fail(
+      e.message || "Erro ao excluir categoria. Verifique se há prestadores ou especialidades vinculados a ela."
+    );
+  }
+}
