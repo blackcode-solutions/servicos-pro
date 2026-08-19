@@ -4,7 +4,6 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
 export async function middleware(req: NextRequest) {
-  console.log('🔍 MIDDLEWARE - Rota:', req.nextUrl.pathname)
   
   const res = NextResponse.next()
   
@@ -30,8 +29,6 @@ export async function middleware(req: NextRequest) {
 
   const { data: { session } } = await supabase.auth.getSession()
   
-  console.log('🔍 MIDDLEWARE - Session:', session ? 'EXISTE' : 'NÃO EXISTE')
-  console.log('🔍 MIDDLEWARE - User ID:', session?.user?.id)
 
   const isAuthPage = req.nextUrl.pathname === '/login'
   
@@ -50,7 +47,6 @@ export async function middleware(req: NextRequest) {
 
   // Se não está logado e tenta acessar uma rota protegida
   if (!session && isAdminRoute) {
-    console.log('🚫 MIDDLEWARE - Redirecionando para login (sem sessão)')
     const redirectUrl = new URL('/login', req.url)
     redirectUrl.searchParams.set('redirectedFrom', req.nextUrl.pathname)
     return NextResponse.redirect(redirectUrl)
@@ -58,7 +54,6 @@ export async function middleware(req: NextRequest) {
 
   // Se está logado e tenta acessar /login, redireciona para o dashboard
   if (session && isAuthPage) {
-    console.log('🔄 MIDDLEWARE - Redirecionando /login -> /dashboard')
     return NextResponse.redirect(new URL('/dashboard', req.url))
   }
 
@@ -71,14 +66,11 @@ export async function middleware(req: NextRequest) {
         .eq('id', session.user.id)
         .single()
 
-      console.log('🔍 MIDDLEWARE - Profile:', profile)
 
       if (profile?.role !== 'admin') {
-        console.log('🚫 MIDDLEWARE - Usuário não é admin')
         return NextResponse.redirect(new URL('/acesso-negado', req.url))
       }
       
-      console.log('✅ MIDDLEWARE - Usuário é admin, liberando acesso')
     } catch (error) {
       console.error('❌ MIDDLEWARE - Erro ao verificar perfil:', error)
       return NextResponse.redirect(new URL('/login', req.url))
