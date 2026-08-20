@@ -216,7 +216,6 @@ export async function getProviders() {
   }
 
   try {
-    // 🔧 CORRIGIDO: Especifica o relacionamento com !providers_id_fkey
     const { data, error } = await supabase
       .from("providers")
       .select(`
@@ -237,7 +236,7 @@ export async function getProviders() {
           specialty:specialties(id, name)
         )
       `)
-      .order("rating_avg", { ascending: false });
+      // .order("rating_avg", { ascending: false });
 
     if (error) {
       console.error("Erro detalhado:", error);
@@ -278,17 +277,61 @@ export async function getProviderById(id: string) {
         ),
         provider_photos(*),
         provider_pricing(*),
-        provider_availability(*)
+        provider_availability(*),
+        provider_documents(*)
       `)
       .eq("id", id)
       .single();
 
     if (error) throw error;
-    return unwrapProvider(data);
+
+    // gera URLs assinadas (curta duração) para os documentos, que ficam num
+    // bucket privado — só assim o admin consegue abrir o arquivo pra revisar
+    const documents = await Promise.all(
+      (data.provider_documents ?? []).map(async (doc: any) => {
+        if (!doc.storage_path) return { ...doc, signed_url: null };
+        try {
+          const { data: signed, error: signedError } = await supabase!.storage
+            .from("provider-documents")
+            .createSignedUrl(doc.storage_path, 60 * 10); // 10 minutos
+          if (signedError) throw signedError;
+          return { ...doc, signed_url: signed?.signedUrl ?? null };
+        } catch (e) {
+          console.error("Error signing document url:", e);
+          return { ...doc, signed_url: null };
+        }
+      })
+    );
+
+    return { ...unwrapProvider(data), documents };
   } catch (error) {
     console.error("Error fetching provider:", error);
     const providers = mock.providers;
     return providers.find((p: any) => p.id === id) ?? providers[0];
+  }
+}
+
+// ─── PRESTADORES: contagem por status de verificação (filtro da tela) ─────
+
+export async function getProviderVerificationCounts() {
+  if (!isSupabaseConfigured || !supabase) {
+    return { verificado: 0, pendente: 0, rejeitado: 0 };
+  }
+
+  try {
+    const [verificado, pendente, rejeitado] = await Promise.all([
+      supabase.from("providers").select("*", { count: "exact", head: true }).eq("verification_status", "verificado"),
+      supabase.from("providers").select("*", { count: "exact", head: true }).eq("verification_status", "pendente"),
+      supabase.from("providers").select("*", { count: "exact", head: true }).eq("verification_status", "rejeitado"),
+    ]);
+    return {
+      verificado: verificado.count ?? 0,
+      pendente: pendente.count ?? 0,
+      rejeitado: rejeitado.count ?? 0,
+    };
+  } catch (error) {
+    console.error("Erro ao contar prestadores por verificação:", error);
+    return { verificado: 0, pendente: 0, rejeitado: 0 };
   }
 }
 

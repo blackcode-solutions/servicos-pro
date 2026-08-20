@@ -1,32 +1,70 @@
 import Link from "next/link";
+import clsx from "clsx";
 import Topbar from "@/components/topbar";
 import Card from "@/components/card";
 import Badge from "@/components/badge";
 import DataTable from "@/components/data-table";
 import DeleteButton from "@/components/delete-button";
 import { NewUserButton, EditUserButton } from "@/components/user-form-modal";
-import { Avatar, SearchInput, FilterButton, Pagination, Stars } from "@/components/ui-helpers";
-import { CheckCircle2, Clock } from "lucide-react";
-import { getProviders, getCategories } from "@/lib/data";
+import { Avatar, SearchInput, Pagination, Stars } from "@/components/ui-helpers";
+import { CheckCircle2, Clock, XCircle } from "lucide-react";
+import { getProviders, getCategories, getProviderVerificationCounts } from "@/lib/data";
 import { deleteUserAction } from "@/lib/actions";
 
-export default async function PrestadoresPage() {
-  const [providers, categories] = await Promise.all([getProviders(), getCategories()]);
+export default async function PrestadoresPage({
+  searchParams,
+}: {
+  searchParams: { status?: string };
+}) {
+  const [allProviders, categories, counts] = await Promise.all([
+    getProviders(),
+    getCategories(),
+    getProviderVerificationCounts(),
+  ]);
+  console.log({allProviders})
+  const activeStatus = searchParams?.status; // undefined | 'pendente' | 'verificado' | 'rejeitado'
+  const providers = activeStatus
+    ? allProviders.filter((p: any) => p.verification_status === activeStatus)
+    : allProviders;
+
+  const tabs = [
+    { label: "Todos", status: undefined, count: allProviders.length },
+    { label: "Pendentes", status: "pendente", count: counts.pendente },
+    { label: "Verificados", status: "verificado", count: counts.verificado },
+    { label: "Rejeitados", status: "rejeitado", count: counts.rejeitado },
+  ];
 
   return (
     <>
-      <Topbar title="Prestadores" subtitle={`${providers.length} prestadores cadastrados`} />
+      <Topbar title="Prestadores" subtitle={`${providers.length} prestadores ${activeStatus ? `(${activeStatus})` : "cadastrados"}`} />
       <main className="p-6">
         <Card
           noPadding
           action={
             <div className="flex items-center gap-3">
               <SearchInput placeholder="Buscar prestador..." />
-              <FilterButton />
               <NewUserButton categories={categories as any} defaultRole="prestador" label="Novo prestador" />
             </div>
           }
         >
+          <div className="flex items-center gap-1 border-b border-surface-border px-5 overflow-x-auto">
+            {tabs.map((t) => (
+              <Link
+                key={t.label}
+                href={t.status ? `/prestadores?status=${t.status}` : "/prestadores"}
+                className={clsx(
+                  "px-3 py-3 text-sm font-medium border-b-2 -mb-px whitespace-nowrap",
+                  activeStatus === t.status
+                    ? "border-accent text-accent"
+                    : "border-transparent text-ink-500 hover:text-ink-700"
+                )}
+              >
+                {t.label}
+                <span className="ml-1 text-ink-300">({t.count})</span>
+              </Link>
+            ))}
+          </div>
+
           <DataTable
             columns={[
               {
@@ -43,12 +81,26 @@ export default async function PrestadoresPage() {
               { header: "Status", render: (p: any) => <Badge status={p.status} /> },
               {
                 header: "Verificado",
-                render: (p: any) =>
-                  p.verification_status === "verificado" ? (
-                    <CheckCircle2 size={16} className="text-good" />
-                  ) : (
-                    <Clock size={16} className="text-warn" />
-                  ),
+                render: (p: any) => (
+                  <Link href={`/prestadores/${p.id}?tab=documentos`} className="flex items-center gap-1.5 hover:underline">
+                    {p.verification_status === "verificado" ? (
+                      <>
+                        <CheckCircle2 size={16} className="text-good" />
+                        <span className="text-xs text-ink-500">Verificado</span>
+                      </>
+                    ) : p.verification_status === "rejeitado" ? (
+                      <>
+                        <XCircle size={16} className="text-bad" />
+                        <span className="text-xs text-ink-500">Rejeitado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock size={16} className="text-warn" />
+                        <span className="text-xs text-ink-500">Pendente</span>
+                      </>
+                    )}
+                  </Link>
+                ),
               },
               {
                 header: "Ações",

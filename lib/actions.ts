@@ -232,6 +232,61 @@ export async function deletePlanAction(id: string): Promise<ActionResult> {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// VERIFICAÇÃO DE PRESTADORES (tabelas providers + provider_documents)
+// ─────────────────────────────────────────────────────────────────────────
+
+// Aprova ou rejeita um documento específico enviado pelo prestador.
+export async function updateProviderDocumentStatusAction(
+  documentId: string,
+  providerId: string,
+  status: "aprovado" | "rejeitado"
+): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!documentId || !providerId) return fail("Documento inválido.");
+
+  try {
+    const { error } = await supabase
+      .from("provider_documents")
+      .update({ status, reviewed_at: new Date().toISOString() })
+      .eq("id", documentId);
+    if (error) throw error;
+
+    revalidatePath(`/prestadores/${providerId}`);
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateProviderDocumentStatusAction:", e);
+    return fail(e.message || "Erro ao atualizar o documento.");
+  }
+}
+
+// Verifica (aprova) ou rejeita o cadastro do prestador como um todo. Ao
+// verificar, o prestador passa a aparecer nas buscas dos clientes (a busca
+// já filtra por verification_status = 'verificado' + is_available = true).
+export async function updateProviderVerificationAction(
+  providerId: string,
+  status: "verificado" | "rejeitado" | "pendente"
+): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!providerId) return fail("ID inválido.");
+
+  try {
+    const patch: Record<string, any> = { verification_status: status };
+    if (status === "verificado") patch.is_available = true;
+
+    const { error } = await supabase.from("providers").update(patch).eq("id", providerId);
+    if (error) throw error;
+
+    revalidatePath("/prestadores");
+    revalidatePath(`/prestadores/${providerId}`);
+    revalidatePath("/dashboard");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateProviderVerificationAction:", e);
+    return fail(e.message || "Erro ao atualizar a verificação do prestador.");
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // DENÚNCIAS (tabela reports)
 // ─────────────────────────────────────────────────────────────────────────
 
