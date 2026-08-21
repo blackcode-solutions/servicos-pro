@@ -9,6 +9,11 @@ import { getProviderById } from "@/lib/data";
 import ProviderVerificationActions from "@/components/provider-verification-actions";
 import ProviderDocumentActions from "@/components/provider-document-actions";
 
+// Mesma razão do /prestadores: nunca servir versão em cache — aqui é ainda
+// mais crítico pois as URLs assinadas dos documentos expiram em 10 minutos.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 const DOC_TYPE_LABELS: Record<string, string> = {
   rg_cnh: "RG ou CNH",
   cpf: "CPF",

@@ -11,6 +11,12 @@ import { CheckCircle2, Clock, XCircle } from "lucide-react";
 import { getProviders, getCategories, getProviderVerificationCounts } from "@/lib/data";
 import { deleteUserAction } from "@/lib/actions";
 
+// Dashboard admin: os dados mudam a qualquer momento (novo cadastro, aprovação
+// de documento, etc.) e precisam sempre refletir o estado atual do banco —
+// nunca servir uma versão em cache da página, principalmente em produção.
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
 export default async function PrestadoresPage({
   searchParams,
 }: {

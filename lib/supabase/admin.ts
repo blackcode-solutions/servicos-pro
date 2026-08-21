@@ -9,8 +9,20 @@ const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY; // SEM prefixo NEXT_PU
 // - Route Handlers (app/api/**/route.ts)
 // - Server Actions
 // NUNCA em um arquivo/componente marcado "use client".
+//
+// ⚠️ IMPORTANTE: o supabase-js usa `fetch` por baixo dos panos. Dentro de
+// Server Components do Next.js (App Router), QUALQUER `fetch` — inclusive os
+// disparados por bibliotecas como o supabase-js — é interceptado pelo cache
+// de dados do Next e, por padrão, tratado como `force-cache`. Em produção
+// (build otimizado) esse cache é muito mais agressivo que em `next dev`,
+// por isso a listagem funcionava no localhost e ficava desatualizada em
+// produção. Passamos um `fetch` customizado com `cache: 'no-store'` pra
+// esse client NUNCA usar o cache de dados do Next — sempre busca fresco.
 export const supabase = url && serviceKey ? createBrowserClient(url, serviceKey, {
   auth: { autoRefreshToken: false, persistSession: false },
+  global: {
+    fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }),
+  },
 }) : null;
 
 export const isSupabaseConfigured = Boolean(supabase);
