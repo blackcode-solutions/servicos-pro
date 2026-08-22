@@ -165,6 +165,70 @@ export async function getCategories() {
   }
 }
 
+// ─── Categorias + especialidades em árvore (tela /categorias) ─────────────
+// Cada especialidade traz `usageCount`: soma de vínculos em
+// provider_specialties + provider_pricing + service_requests — é o que
+// decide, na UI, se o botão de excluir fica habilitado ou não.
+export async function getCategoriesWithSpecialties() {
+  if (!isSupabaseConfigured || !supabase) {
+    return (mock.categories ?? []).map((c: any) => ({ ...c, specialties: [] }));
+  }
+
+  try {
+    const { data: categories, error: catError } = await supabase
+      .from("categories")
+      .select("*")
+      .order("sort_order");
+    if (catError) throw catError;
+
+    const { data: specialties, error: specError } = await supabase
+      .from("specialties")
+      .select("*")
+      .order("name");
+    if (specError) throw specError;
+
+    const specialtyIds = (specialties ?? []).map((s: any) => s.id);
+
+    // conta vínculos por specialty_id nas 3 tabelas que referenciam specialties,
+    // em paralelo, e reduz num Map<specialty_id, count>
+    const countUsage = async (table: string) => {
+      const counts = new Map<string, number>();
+      if (!specialtyIds.length) return counts;
+      const { data, error } = await supabase!
+        .from(table)
+        .select("specialty_id")
+        .in("specialty_id", specialtyIds);
+      if (error || !data) return counts;
+      for (const row of data as any[]) {
+        counts.set(row.specialty_id, (counts.get(row.specialty_id) ?? 0) + 1);
+      }
+      return counts;
+    };
+
+    const [provSpecCounts, pricingCounts, requestCounts] = await Promise.all([
+      countUsage("provider_specialties"),
+      countUsage("provider_pricing"),
+      countUsage("service_requests"),
+    ]);
+
+    const specialtiesWithUsage = (specialties ?? []).map((s: any) => ({
+      ...s,
+      usageCount:
+        (provSpecCounts.get(s.id) ?? 0) + (pricingCounts.get(s.id) ?? 0) + (requestCounts.get(s.id) ?? 0),
+      providerUsage: provSpecCounts.get(s.id) ?? 0,
+    }));
+
+    return (categories ?? []).map((c: any) => ({
+      ...c,
+      status: c.is_active ? "ativo" : "inativo",
+      specialties: specialtiesWithUsage.filter((s: any) => s.category_id === c.id),
+    }));
+  } catch (error) {
+    console.error("Erro ao buscar categorias com especialidades:", error);
+    return (mock.categories ?? []).map((c: any) => ({ ...c, specialties: [] }));
+  }
+}
+
 // ─── CLIENTS ─────────────────────────────────────────────────────────────
 
 export async function getClients() {

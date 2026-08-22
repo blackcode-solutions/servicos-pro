@@ -419,3 +419,85 @@ export async function deleteCategoryAction(id: string): Promise<ActionResult> {
     );
   }
 }
+
+// ─────────────────────────────────────────────────────────────────────────
+// ESPECIALIDADES (tabela specialties — filhas de categories na árvore)
+// ─────────────────────────────────────────────────────────────────────────
+
+export async function createSpecialtyAction(formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  try {
+    const category_id = str(formData, "category_id");
+    const name = str(formData, "name");
+    const is_active = formData.get("is_active") === "on";
+    if (!category_id) return fail("Categoria inválida.");
+    if (!name) return fail("Informe o nome da especialidade.");
+
+    const { error } = await supabase.from("specialties").insert({ category_id, name, is_active });
+    if (error) {
+      if (error.code === "23505") return fail("Já existe uma especialidade com esse nome nessa categoria.");
+      throw error;
+    }
+
+    revalidatePath("/categorias");
+    return { success: true };
+  } catch (e: any) {
+    console.error("createSpecialtyAction:", e);
+    return fail(e.message || "Erro ao criar especialidade.");
+  }
+}
+
+export async function updateSpecialtyAction(id: string, formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const name = str(formData, "name");
+    const is_active = formData.get("is_active") === "on";
+    if (!name) return fail("Informe o nome da especialidade.");
+
+    const { error } = await supabase.from("specialties").update({ name, is_active }).eq("id", id);
+    if (error) {
+      if (error.code === "23505") return fail("Já existe uma especialidade com esse nome nessa categoria.");
+      throw error;
+    }
+
+    revalidatePath("/categorias");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updateSpecialtyAction:", e);
+    return fail(e.message || "Erro ao salvar especialidade.");
+  }
+}
+
+// Só exclui se não houver NADA vinculado à especialidade — checa
+// explicitamente antes de tentar o delete, pra devolver uma mensagem clara
+// em vez de deixar o Postgres estourar um erro de FK violation cru.
+export async function deleteSpecialtyAction(id: string): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!id) return fail("ID inválido.");
+  try {
+    const [profVinc, pricingVinc, requestVinc] = await Promise.all([
+      supabase.from("provider_specialties").select("*", { count: "exact", head: true }).eq("specialty_id", id),
+      supabase.from("provider_pricing").select("*", { count: "exact", head: true }).eq("specialty_id", id),
+      supabase.from("service_requests").select("*", { count: "exact", head: true }).eq("specialty_id", id),
+    ]);
+
+    const totalVinculos = (profVinc.count ?? 0) + (pricingVinc.count ?? 0) + (requestVinc.count ?? 0);
+    if (totalVinculos > 0) {
+      const partes: string[] = [];
+      if (profVinc.count) partes.push(`${profVinc.count} prestador(es)`);
+      if (pricingVinc.count) partes.push(`${pricingVinc.count} preço(s) cadastrado(s)`);
+      if (requestVinc.count) partes.push(`${requestVinc.count} solicitação(ões)`);
+      return fail(`Não é possível excluir: há ${partes.join(", ")} vinculado(s) a essa especialidade.`);
+    }
+
+    const { error } = await supabase.from("specialties").delete().eq("id", id);
+    if (error) throw error;
+
+    revalidatePath("/categorias");
+    return { success: true };
+  } catch (e: any) {
+    console.error("deleteSpecialtyAction:", e);
+    return fail(e.message || "Erro ao excluir especialidade.");
+  }
+}
