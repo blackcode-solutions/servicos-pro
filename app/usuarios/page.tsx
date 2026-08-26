@@ -10,7 +10,6 @@ import { deleteUserAction } from "@/lib/actions";
 
 export default async function UsuariosPage() {
   const [clients, categories] = await Promise.all([getClients(), getCategories()]);
-
   return (
     <>
       <Topbar title="Usuários" subtitle={`${clients.length} usuários cadastrados`} />
@@ -31,7 +30,7 @@ export default async function UsuariosPage() {
                 header: "Usuário",
                 render: (c: any) => (
                   <div className="flex items-center gap-3">
-                    <Avatar name={c.full_name} size={32} />
+                    <Avatar name={c.full_name}  avatar_url={c.avatar_url}  size={32} />
                     <span className="font-medium text-ink-900">{c.full_name}</span>
                   </div>
                 ),

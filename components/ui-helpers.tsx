@@ -1,7 +1,28 @@
 import { Star, ChevronLeft, ChevronRight } from "lucide-react";
 import clsx from "clsx";
 
-export function Avatar({ name, size = 36 }: { name?: string; size?: number }) {
+export function Avatar({ 
+  name, 
+  size = 36, 
+  avatar_url 
+}: { 
+  name?: string; 
+  size?: number; 
+  avatar_url?: string | null;
+}) {
+  // Se tiver avatar_url, mostra a imagem
+  if (avatar_url) {
+    return (
+      <img
+        src={avatar_url}
+        alt={name || "Avatar"}
+        style={{ height: size, width: size }}
+        className="rounded-full object-cover shrink-0"
+      />
+    );
+  }
+
+  // Fallback: mostrar iniciais
   const safeName = typeof name === "string" && name.trim().length > 0 ? name.trim() : "?";
   const initials = safeName
     .split(" ")

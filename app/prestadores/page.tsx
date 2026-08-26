@@ -27,7 +27,6 @@ export default async function PrestadoresPage({
     getCategories(),
     getProviderVerificationCounts(),
   ]);
-  console.log({allProviders})
   const activeStatus = searchParams?.status; // undefined | 'pendente' | 'verificado' | 'rejeitado'
   const providers = activeStatus
     ? allProviders.filter((p: any) => p.verification_status === activeStatus)
@@ -77,7 +76,7 @@ export default async function PrestadoresPage({
                 header: "Prestador",
                 render: (p: any) => (
                   <Link href={`/prestadores/${p.id}`} className="flex items-center gap-3 hover:underline">
-                    <Avatar name={p.full_name} size={32} />
+                    <Avatar name={p.full_name} size={32}   avatar_url={p.avatar_url} />
                     <span className="font-medium text-ink-900">{p.full_name}</span>
                   </Link>
                 ),
