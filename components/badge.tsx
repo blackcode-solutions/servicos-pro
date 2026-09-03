@@ -30,9 +30,17 @@ const statusToneMap: Record<string, Tone> = {
   cancelado_prestador: "bad",
   recusado: "bad",
   no_show: "bad",
+  cancelado: "bad",
   inativo: "neutral",
   arquivada: "neutral",
   resolvida: "good",
+  // pagamentos (service_charges) e saques (withdrawals)
+  pago: "good",
+  aguardando_pagamento: "warn",
+  estorno_solicitado: "warn",
+  estornado: "bad",
+  solicitado: "warn",
+  processando: "accent",
 };
 
 const labelMap: Record<string, string> = {
@@ -59,6 +67,13 @@ const labelMap: Record<string, string> = {
   concluido_pg: "Concluído",
   falhou: "Falhou",
   estornado: "Estornado",
+  // pagamentos (service_charges) e saques (withdrawals)
+  pago: "Pago",
+  aguardando_pagamento: "Aguardando pagamento",
+  estorno_solicitado: "Estorno solicitado",
+  cancelado: "Cancelado",
+  solicitado: "Solicitado",
+  processando: "Processando",
 };
 
 export default function Badge({

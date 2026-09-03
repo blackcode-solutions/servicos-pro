@@ -501,3 +501,57 @@ export async function deleteSpecialtyAction(id: string): Promise<ActionResult> {
     return fail(e.message || "Erro ao excluir especialidade.");
   }
 }
+// ─────────────────────────────────────────────────────────────────────────
+// CONFIGURAÇÕES DA PLATAFORMA (tabela platform_settings, chave/valor jsonb)
+// ─────────────────────────────────────────────────────────────────────────
+// Usada, entre outras coisas, pela Edge Function `create-charge` do app pra
+// saber quanto reter de comissão em cada cobrança nova
+// (`platform_commission_pct`, lido em tempo real a cada cobrança — nenhum
+// deploy é necessário pra mudança fazer efeito). Ver supabase/PAGAMENTOS.md
+// no projeto do app para o restante do fluxo de pagamento.
+
+// Chaves numéricas conhecidas: validamos formato antes de gravar, já que o
+// valor vira jsonb (número "cru", sem aspas).
+const NUMERIC_SETTINGS: Record<string, { min?: number; max?: number }> = {
+  platform_commission_pct: { min: 0, max: 100 },
+  withdrawal_hold_hours: { min: 0 },
+};
+
+// Chaves booleanas conhecidas (checkbox na tela de Configurações).
+const BOOLEAN_SETTINGS = new Set(["allow_provider_signup", "require_document_verification", "require_review_after_service"]);
+
+export async function updatePlatformSettingAction(key: string, formData: FormData): Promise<ActionResult> {
+  if (!isSupabaseConfigured || !supabase) return fail("Supabase não configurado.");
+  if (!key) return fail("Configuração inválida.");
+
+  try {
+    let value: unknown;
+
+    if (BOOLEAN_SETTINGS.has(key)) {
+      value = formData.get(key) === "on";
+    } else if (NUMERIC_SETTINGS[key]) {
+      const raw = str(formData, key).replace(",", ".");
+      const num = Number(raw);
+      if (raw === "" || Number.isNaN(num)) return fail("Informe um número válido.");
+      const { min, max } = NUMERIC_SETTINGS[key];
+      if (min !== undefined && num < min) return fail(`O valor mínimo é ${min}.`);
+      if (max !== undefined && num > max) return fail(`O valor máximo é ${max}.`);
+      value = num;
+    } else {
+      value = str(formData, key);
+      if (!value) return fail("Informe um valor.");
+    }
+
+    const { error } = await supabase
+      .from("platform_settings")
+      .upsert({ key, value }, { onConflict: "key" });
+    if (error) throw error;
+
+    revalidatePath("/configuracoes");
+    revalidatePath("/financeiro");
+    return { success: true };
+  } catch (e: any) {
+    console.error("updatePlatformSettingAction:", e);
+    return fail(e.message || "Erro ao salvar configuração.");
+  }
+}

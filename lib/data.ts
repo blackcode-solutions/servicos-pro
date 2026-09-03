@@ -99,18 +99,19 @@ export async function getRevenueByCategory() {
   }
 
   try {
+    // 🔧 Fonte real: service_charges (cobranças de fato pagas via gateway),
+    // não a tabela legada "transactions" (nunca alimentada pelo fluxo real).
     const { data, error } = await supabase
-      .from("transactions")
+      .from("service_charges")
       .select(`
-        amount,
+        gross_amount,
         request_id,
         service_requests!inner (
           category_id,
           categories!inner (name)
         )
       `)
-      .eq("status", "concluido")
-      .eq("type", "pagamento_servico");
+      .eq("status", "pago");
 
     if (error) throw error;
 
@@ -118,7 +119,7 @@ export async function getRevenueByCategory() {
     data?.forEach((t: any) => {
       const categoryName = t.service_requests?.categories?.name || "Outros";
       const current = categoriesMap.get(categoryName) || 0;
-      categoriesMap.set(categoryName, current + Number(t.amount));
+      categoriesMap.set(categoryName, current + Number(t.gross_amount));
     });
 
     return Array.from(categoriesMap.entries()).map(([name, value]) => ({
@@ -622,35 +623,114 @@ export async function getReports() {
 }
 
 // ─── TRANSACTIONS ──────────────────────────────────────────────────────
+// Fonte real de dinheiro: `service_charges` — uma cobrança por solicitação,
+// criada pela Edge Function `create-charge` do app quando o cliente paga.
+// A tabela antiga "transactions" nunca era alimentada pelo fluxo real de
+// pagamento (mesmo problema documentado em supabase/PAGAMENTOS.md do app,
+// que já foi corrigido do lado do prestador em lib/supabase/prestador.ts —
+// aqui replicamos a mesma correção para o painel admin).
 
 export async function getTransactions() {
   if (!isSupabaseConfigured || !supabase) {
-    return mock.transactions;
+    // fallback com os mesmos campos que a tela espera, pra não quebrar
+    // as colunas quando o Supabase não está configurado
+    return mock.transactions.map((t: any) => {
+      const gross = Number(t.amount || 0);
+      const fee = Math.round(gross * 0.15 * 100) / 100;
+      return {
+        ...t,
+        provider_name: t.provider,
+        client_name: t.client,
+        gross_amount: gross,
+        platform_fee_amount: fee,
+        provider_net_amount: Math.round((gross - fee) * 100) / 100,
+        billing_type: "PIX",
+        createdAt: t.createdAt,
+      };
+    });
   }
 
   try {
-    // 🔧 CORRIGIDO: Especifica o relacionamento
     const { data, error } = await supabase
-      .from("transactions")
+      .from("service_charges")
       .select(`
-        *,
-        provider:providers!transactions_provider_id_fkey(
+        id,
+        request_id,
+        gross_amount,
+        platform_fee_amount,
+        provider_net_amount,
+        status,
+        billing_type,
+        gateway,
+        paid_at,
+        refunded_at,
+        created_at,
+        provider:providers!service_charges_provider_id_fkey(
           id,
           profile:profiles!providers_id_fkey(full_name)
         ),
-        client:profiles!transactions_client_id_fkey(full_name)
+        client:profiles!service_charges_client_id_fkey(full_name)
       `)
       .order("created_at", { ascending: false });
 
     if (error) throw error;
 
-    return (data || []).map((t: any) => ({
-      ...t,
-      provider_name: t.provider?.profile?.full_name ?? "—",
-      client_name: t.client?.full_name ?? "—"
-    }));
+    return (data || []).map((t: any) => {
+      const providerProfile = Array.isArray(t.provider?.profile) ? t.provider.profile[0] : t.provider?.profile;
+      return {
+        ...t,
+        amount: t.gross_amount, // compat com colunas antigas da tela /pagamentos
+        type: "pagamento_servico",
+        provider_name: providerProfile?.full_name ?? "—",
+        client_name: t.client?.full_name ?? "—",
+        createdAt: t.paid_at ?? t.created_at,
+      };
+    });
   } catch (error) {
     return handleSupabaseError(error, mock.transactions);
+  }
+}
+
+// ─── WITHDRAWALS (saques dos prestadores) ───────────────────────────────
+// Segunda metade do dinheiro "real": quando o prestador saca o saldo
+// liberado da subconta do gateway pro Pix cadastrado (request-withdrawal).
+
+export async function getWithdrawals() {
+  if (!isSupabaseConfigured || !supabase) {
+    return [];
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("withdrawals")
+      .select(`
+        id,
+        provider_id,
+        amount,
+        status,
+        gateway,
+        requested_at,
+        processed_at,
+        failure_reason,
+        provider:providers!withdrawals_provider_id_fkey(
+          id,
+          profile:profiles!providers_id_fkey(full_name)
+        )
+      `)
+      .order("requested_at", { ascending: false });
+
+    if (error) throw error;
+
+    return (data || []).map((w: any) => {
+      const providerProfile = Array.isArray(w.provider?.profile) ? w.provider.profile[0] : w.provider?.profile;
+      return {
+        ...w,
+        provider_name: providerProfile?.full_name ?? "—",
+      };
+    });
+  } catch (error) {
+    console.error("Erro ao buscar saques:", error);
+    return [];
   }
 }
 
@@ -735,16 +815,24 @@ export async function getFinanceStats() {
   }
 
   try {
-    const { data: txs, error } = await supabase.from("transactions").select("type, amount, status");
+    // 🔧 Fonte real: service_charges (cobranças reais via gateway), não a
+    // tabela legada "transactions".
+    const { data: charges, error } = await supabase
+      .from("service_charges")
+      .select("gross_amount, platform_fee_amount, provider_net_amount, status");
     if (error) throw error;
 
-    const sumWhere = (pred: (t: any) => boolean) =>
-      (txs ?? []).filter(pred).reduce((sum: number, t: any) => sum + Number(t.amount), 0);
+    const list = charges ?? [];
+    const sumWhere = (pred: (t: any) => boolean, field: "gross_amount" | "platform_fee_amount" | "provider_net_amount") =>
+      list.filter(pred).reduce((sum: number, t: any) => sum + Number(t[field] || 0), 0);
 
-    const faturamentoBruto = sumWhere((t) => t.type === "pagamento_servico" && t.status === "concluido");
-    const comissoes = sumWhere((t) => t.type === "comissao_plataforma" && t.status === "concluido");
-    const pagamentos = sumWhere((t) => t.status === "concluido"); // total movimentado (todos os tipos concluídos)
-    const cancelamentos = sumWhere((t) => t.status === "estornado");
+    const faturamentoBruto = sumWhere((t) => t.status === "pago", "gross_amount");
+    const comissoes = sumWhere((t) => t.status === "pago", "platform_fee_amount");
+    const pagamentos = sumWhere((t) => t.status === "pago", "provider_net_amount"); // repassado aos prestadores
+    const cancelamentos = sumWhere(
+      (t) => ["estornado", "estorno_solicitado", "cancelado"].includes(t.status),
+      "gross_amount"
+    );
 
     const fmt = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -1018,11 +1106,10 @@ export async function getProviderStats(providerId: string) {
         .select("*", { count: "exact" })
         .eq("provider_id", providerId),
       supabase
-        .from("transactions")
-        .select("amount")
+        .from("service_charges")
+        .select("provider_net_amount")
         .eq("provider_id", providerId)
-        .eq("status", "concluido")
-        .eq("type", "pagamento_servico"),
+        .eq("status", "pago"),
       supabase
         .from("providers")
         .select("rating_avg")
@@ -1031,7 +1118,7 @@ export async function getProviderStats(providerId: string) {
     ]);
 
     const completed = services.data?.filter((s: any) => s.status === "concluido").length ?? 0;
-    const totalRevenue = (revenue.data || []).reduce((sum: number, t: any) => sum + Number(t.amount), 0);
+    const totalRevenue = (revenue.data || []).reduce((sum: number, t: any) => sum + Number(t.provider_net_amount), 0);
 
     return {
       totalServices: services.count ?? 0,
