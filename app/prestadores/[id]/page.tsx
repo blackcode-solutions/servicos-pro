@@ -48,7 +48,7 @@ export default async function ProviderDetailPage({
         <Card>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-center gap-4">
-              <Avatar name={p.full_name} size={56} />
+              <Avatar name={p.full_name} avatar_url={p?.avatar_url} size={56} />
               <div>
                 <p className="text-lg font-bold text-ink-900">{p.full_name}</p>
                 <p className="text-sm text-ink-500">{p.headline}</p>

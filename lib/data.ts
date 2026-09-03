@@ -19,7 +19,8 @@ function unwrapProvider(p: any) {
     state: profile?.state ?? p.state ?? "—",
     status: profile?.status ?? p.status ?? "ativo",
     category: category?.name ?? p.category ?? "—",
-    specialties: p.specialties ?? specialties
+    specialties: p.specialties ?? specialties,
+    avatar_url: profile?.avatar_url ?? p.avatar_url ?? null
   };
 }
 
