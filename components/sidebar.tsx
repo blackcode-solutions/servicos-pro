@@ -15,6 +15,7 @@ import {
   LayoutGrid,
   Star,
   ShieldAlert,
+  XCircle,
   Wallet,
   CreditCard,
   Tag,
@@ -53,6 +54,7 @@ const sections: NavSection[] = [
       { label: "Categorias", href: "/categorias", icon: LayoutGrid },
       { label: "Avaliações", href: "/avaliacoes", icon: Star },
       { label: "Denúncias", href: "/denuncias", icon: ShieldAlert },
+      { label: "Cancelamentos", href: "/cancelamentos", icon: XCircle },
     ],
   },
   {

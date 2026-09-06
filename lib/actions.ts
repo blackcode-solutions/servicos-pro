@@ -515,6 +515,10 @@ export async function deleteSpecialtyAction(id: string): Promise<ActionResult> {
 const NUMERIC_SETTINGS: Record<string, { min?: number; max?: number }> = {
   platform_commission_pct: { min: 0, max: 100 },
   withdrawal_hold_hours: { min: 0 },
+  cancellation_fee_pct: { min: 0, max: 100 },
+  asaas_fee_pix_fixed: { min: 0 },
+  asaas_fee_card_pct: { min: 0, max: 100 },
+  asaas_fee_card_fixed: { min: 0 },
 };
 
 // Chaves booleanas conhecidas (checkbox na tela de Configurações).

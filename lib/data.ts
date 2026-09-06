@@ -1219,3 +1219,69 @@ export async function searchProviders({
     return mock.providers.slice(0, limit);
   }
 }
+
+// ─── CANCELAMENTOS ────────────────────────────────────────────────────────
+// Tabela criada em supabase/migrations/007_cancelamento_com_taxa.sql do
+// app mobile. Um registro por solicitação cancelada DEPOIS que o prestador
+// já tinha chegado no local (cancelamento com taxa de manutenção) — ver
+// supabase/functions/cancel-request no projeto do app.
+
+export async function getRequestCancellations() {
+  if (!isSupabaseConfigured || !supabase) {
+    return mock.requestCancellations;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("request_cancellations")
+      .select(`
+        *,
+        request:service_requests!request_cancellations_request_id_fkey(
+          id,
+          status,
+          client:profiles!service_requests_client_id_fkey(full_name),
+          provider:providers!service_requests_provider_id_fkey(
+            profile:profiles!providers_id_fkey(full_name)
+          )
+        )
+      `)
+      .order("created_at", { ascending: false });
+
+    if (error) throw error;
+
+    return (data || []).map((c: any) => {
+      const providerProfile = Array.isArray(c.request?.provider?.profile)
+        ? c.request.provider.profile[0]
+        : c.request?.provider?.profile;
+      return {
+        ...c,
+        requestId: c.request_id,
+        client: c.request?.client?.full_name ?? "—",
+        provider: providerProfile?.full_name ?? "—",
+      };
+    });
+  } catch (error) {
+    return handleSupabaseError(error, mock.requestCancellations);
+  }
+}
+
+/** Usado no detalhe da solicitação (app/solicitacoes/[id]/page.tsx) pra mostrar o motivo, caso ela tenha sido cancelada com taxa. */
+export async function getRequestCancellationByRequestId(requestId: string) {
+  if (!isSupabaseConfigured || !supabase) {
+    return mock.requestCancellations.find((c: any) => c.request_id === requestId) ?? null;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from("request_cancellations")
+      .select("*")
+      .eq("request_id", requestId)
+      .maybeSingle();
+
+    if (error) throw error;
+    return data;
+  } catch (error) {
+    console.error("Error fetching request cancellation:", error);
+    return null;
+  }
+}

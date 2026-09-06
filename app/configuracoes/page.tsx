@@ -32,6 +32,32 @@ const KNOWN_SETTINGS: Record<
     type: "number",
     suffix: "horas",
   },
+  cancellation_fee_pct: {
+    label: "Taxa de cancelamento",
+    description:
+      "Percentual do valor do serviço cobrado de quem cancelar (cliente ou prestador) depois que o prestador já chegou no local.",
+    type: "number",
+    suffix: "%",
+  },
+  asaas_fee_pix_fixed: {
+    label: "Taxa do gateway — Pix",
+    description:
+      "Valor fixo (R$) que o gateway ativo desconta por cobrança recebida via Pix. Usado só para estimar o valor líquido mostrado ao prestador — não altera o valor real repassado pelo gateway.",
+    type: "number",
+    suffix: "R$",
+  },
+  asaas_fee_card_pct: {
+    label: "Taxa do gateway — Cartão (%)",
+    description: "Percentual que o gateway ativo desconta por cobrança no cartão de crédito à vista.",
+    type: "number",
+    suffix: "%",
+  },
+  asaas_fee_card_fixed: {
+    label: "Taxa do gateway — Cartão (fixo)",
+    description: "Valor fixo (R$) adicional que o gateway ativo desconta por cobrança no cartão.",
+    type: "number",
+    suffix: "R$",
+  },
   platform_name: { label: "Nome da plataforma", type: "text" },
   support_email: { label: "E-mail de suporte", type: "text" },
   support_phone: { label: "Telefone de suporte", type: "text" },
@@ -43,7 +69,15 @@ const KNOWN_SETTINGS: Record<
 };
 
 // Ordem de exibição: financeiro/pagamento primeiro (o que mais muda), resto depois.
-const PRIORITY_ORDER = ["platform_commission_pct", "active_payment_gateway", "withdrawal_hold_hours"];
+const PRIORITY_ORDER = [
+  "platform_commission_pct",
+  "active_payment_gateway",
+  "withdrawal_hold_hours",
+  "cancellation_fee_pct",
+  "asaas_fee_pix_fixed",
+  "asaas_fee_card_pct",
+  "asaas_fee_card_fixed",
+];
 
 export default async function Page() {
   const settings: any = await getPlatformSettings();
